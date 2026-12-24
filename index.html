@@ -43,6 +43,7 @@
             0 0 8px rgba(0,0,0,0.8),
             0 0 16px rgba(0,0,0,0.6);
     }
+#nightMode { display:none; position:fixed; inset:0; background:#000; z-index:99999; }
 </style>
 
 </head>
@@ -89,6 +90,7 @@ height:767px;
 </div>
 
 <div id="clock"></div>
+<div id="nightMode"></div>
 
 <script>
 
@@ -237,6 +239,74 @@ function updateClock(){
 updateClock();
 setInterval(updateClock,1000);
 
+// 閉館モードをタップしたときの一時解除
+let temporaryUntil = 0;
+let extendedDay = "";
+function dayKey(now) {
+    return `${now.getFullYear()}-${now.getMonth()}-${now.getDate()}`;
+}
+function closingTime(now) {
+    return (now.getDay() === 0 || now.getDay() === 6) ? 18 * 60 : 20 * 60;
+}
+function updateNightMode() {
+    const now = new Date();
+    const minutes = now.getHours() * 60 + now.getMinutes();
+    const end = closingTime(now);
+    // 8:30の自動表示はしない。毎日1:00以降のタップで通常モードへ。
+    const openByTap = extendedDay === dayKey(now) && minutes >= 60 && minutes < end;
+    const openTemporarily = Date.now() < temporaryUntil;
+    document.getElementById("nightMode").style.display =
+        (openByTap || openTemporarily) ? "none" : "block";
+}
+function handleClosedScreenTap(event) {
+    event.stopPropagation();
+    const now = new Date();
+    const minutes = now.getHours() * 60 + now.getMinutes();
+    if (minutes >= 60 && minutes < closingTime(now)) {
+        extendedDay = dayKey(now);
+        temporaryUntil = 0;
+    } else {
+        temporaryUntil = Date.now() + 60000;
+    }
+    updateNightMode();
+}
+document.getElementById("nightMode").addEventListener("pointerdown", handleClosedScreenTap);
+// 閉館後の1分間は、再タップで残り時間を1分に更新する
+// 既存の画面操作はそのまま使える
+ document.addEventListener("pointerdown", function() {
+    if (Date.now() < temporaryUntil) {
+        temporaryUntil = Date.now() + 60000;
+    }
+});
+updateNightMode();
+setInterval(updateNightMode, 1000);
+
+/* オフライン保存と自動更新。通常画面の表示・操作は変更しない。 */
+if ('serviceWorker' in navigator) {
+    window.addEventListener('load', async function() {
+        try {
+            const registration = await navigator.serviceWorker.register('./sw.js', {scope: './'});
+            await navigator.serviceWorker.ready;
+            function checkUpdates() {
+                const worker = navigator.serviceWorker.controller || registration.active;
+                if (worker && navigator.onLine) worker.postMessage({type: 'CHECK_UPDATES'});
+            }
+            checkUpdates();
+            window.addEventListener('online', checkUpdates);
+            // 常時表示の端末でも更新を確認（10分ごと）。
+            setInterval(checkUpdates, 10 * 60 * 1000);
+            navigator.serviceWorker.addEventListener('message', function(event) {
+                if (event.data && event.data.type === 'OFFLINE_ERROR') {
+                    console.warn('オフライン更新失敗:', event.data.detail);
+                } else if (event.data && event.data.type === 'OFFLINE_READY') {
+                    console.info('オフライン:', event.data.detail);
+                }
+            });
+        } catch (error) {
+            console.warn('オフライン準備に失敗:', error);
+        }
+    });
+}
 </script>
 
 </body>
